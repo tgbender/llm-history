@@ -5,6 +5,67 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 #[test]
+fn codex_side_chat_boundary_is_context_only_during_bootstrap() {
+    let marker = json!({"type":"response_item","payload":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread. Test instructions."}]}});
+    for (source, attached) in [("user", true), ("tui_side_chat", false)] {
+        let mut parser = ParserState::default();
+        parser.parse(
+            Harness::Codex,
+            &json!({"type":"session_meta","payload":{
+                "id":"child","forked_from_id":"root","attached_thread":attached,"thread_source":source
+            }}),
+        );
+        assert_eq!(parser.canonical.kind, "side_chat");
+        assert_eq!(parser.parent, "root");
+        assert_eq!(parser.relation, "forked_from");
+        assert!(!parser.subagent);
+        parser.parse(
+            Harness::Codex,
+            &json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
+        );
+        let mut resumed: ParserState =
+            serde_json::from_value(serde_json::to_value(parser).unwrap()).unwrap();
+        assert!(resumed.parse(Harness::Codex, &marker)[0].excluded);
+        assert!(!resumed.parse(Harness::Codex, &marker)[0].excluded);
+    }
+    for event in [
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}),
+        json!({"type":"turn_context","payload":{"turn_id":"turn"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":"Side conversation boundary. My note."}}),
+    ] {
+        let mut p = ParserState::default();
+        p.parse(
+            Harness::Codex,
+            &json!({"type":"session_meta","payload":{
+                "id":"child","forked_from_id":"root","attached_thread":true
+            }}),
+        );
+        assert!(!p.parse(Harness::Codex, &event)[0].excluded);
+        assert!(!p.parse(Harness::Codex, &marker)[0].excluded);
+    }
+    let mut fork = ParserState::default();
+    fork.parse(
+        Harness::Codex,
+        &json!({"type":"session_meta","payload":{
+            "id":"fork","forked_from_id":"root","thread_source":"user"
+        }}),
+    );
+    assert_eq!(fork.canonical.kind, "interactive");
+    assert!(!fork.parse(Harness::Codex, &marker)[0].excluded);
+    for kind in ["subagent", "guardian_review", "automation"] {
+        let mut p = ParserState::default();
+        p.parse(
+            Harness::Codex,
+            &json!({"type":"session_meta","payload":{
+                "id":"other","thread_source":kind,"attached_thread":true
+            }}),
+        );
+        assert_ne!(p.canonical.kind, "side_chat");
+    }
+}
+
+#[test]
 fn request_logs_never_replay() {
     let mut p = ParserState::new(Path::new("fake"), Harness::Claude);
     let f = p.parse(

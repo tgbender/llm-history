@@ -47,7 +47,9 @@ When a limit cuts off `words` or `exact` matches, JSON includes the total as `ma
 
 `--since` and `--until` take an ISO date or timestamp. `--after` and `--before` mean the same, as in `git log`.
 
-`--kind interactive|subagent|automation|guardian|unknown` limits `search` and `sessions` to one kind of session. Naming `subagent` or `guardian` includes those sessions even where they are otherwise hidden. Each guardian hit carries the review's `verdict`. Guardian reviews have no embeddings, so `--mode semantic` rejects them.
+`--kind interactive|side_chat|subagent|automation|guardian|unknown` limits `search` and `sessions` to one kind of session. Naming `subagent` or `guardian` includes those sessions even where they are otherwise hidden. Each guardian hit carries the review's `verdict`. Guardian reviews have no embeddings, so `--mode semantic` rejects them.
+
+Saved Codex side chats appear in normal searches. Use `llm-history sessions --kind side_chat` to list them or `llm-history search "your question" --kind side_chat` to search them alone. In `history_sessions`, follow `parent_session_id` to the original chat. Parser 9 recognizes the attachment in saved transcripts and treats Codex's opening boundary as harness context. Ordinary forks remain interactive sessions.
 
 Search checks the metadata of the source files first and imports changes when it finds any. When nothing changed, it only reads the database. Pass `--no-refresh --no-background` to search the archive as it is.
 

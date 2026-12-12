@@ -657,7 +657,7 @@ select
         when columns.column_name = 'harness_key'
             then 'Registered source-adapter key for the originating harness.'
         when columns.column_name = 'session_kind'
-            then 'Normalized kind: interactive, subagent, automation, guardian, or unknown.'
+            then 'Normalized session kind. Values include interactive, side_chat, subagent, automation, guardian and unknown.'
         when columns.column_name = 'native_session_kind'
             then 'Exact provider classification retained separately from the normalized kind.'
         when columns.column_name = 'session_kind_evidence'

@@ -390,6 +390,9 @@ fn cli_observes_the_public_fixture_and_optionally_matches_a_preserved_executable
             // status delta and still compare every other field and command.
             if expected["command"] == json!(["--json", "status"]) {
                 let db = &mut expected["result"]["stdout"]["database"];
+                if db["parser_version"] == 8 {
+                    db["parser_version"] = json!(9);
+                }
                 if db["schema_version"] == "2" {
                     assert_eq!(db["schema"], "2");
                     assert!(db.get("newer_parser_sources").is_none());
@@ -405,6 +408,91 @@ fn cli_observes_the_public_fixture_and_optionally_matches_a_preserved_executable
             current.len()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn side_chats_are_searchable_with_their_original_parent_after_replay() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let executable = Path::new(env!("CARGO_BIN_EXE_llm-history"));
+    let invoke = |args: &[&str]| -> Result<Value> {
+        let out = run(executable, &fixture, args)?;
+        ensure!(out.status.success(), "{args:?}: {out:?}");
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let root = fixture.root().join("sides");
+    let dir = root.join("sessions");
+    std::fs::create_dir_all(&dir)?;
+    invoke(&[
+        "--json",
+        "profile",
+        "add",
+        "sides",
+        "--harness",
+        "codex",
+        "--root",
+        root.to_str().unwrap(),
+    ])?;
+    let message = |text: &str| {
+        json!({"type":"response_item","payload":{
+            "type":"message","role":"user","content":[{"type":"input_text","text":text}]
+        }})
+    };
+    let boundary = "Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread. Synthetic context.";
+    for (id, attached) in [("main", false), ("branch", false), ("side", true)] {
+        let mut meta = json!({"id":id,"thread_source":"user","source":"vscode"});
+        if id != "main" {
+            meta["forked_from_id"] = json!("main");
+        }
+        let mut records = Vec::new();
+        if attached {
+            meta["attached_thread"] = json!(true);
+            records.push(message(boundary));
+        }
+        records.insert(0, json!({"type":"session_meta","payload":meta}));
+        records.push(json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}));
+        records.push(message(&format!("ask about aurora in {id}")));
+        std::fs::write(
+            dir.join(format!("{id}.jsonl")),
+            records.iter().map(|v| format!("{v}\n")).collect::<String>(),
+        )?;
+    }
+    invoke(&["--json", "update", "--no-background"])?;
+    let inspect = || -> Result<Value> {
+        let sessions = invoke(&["--json", "sessions", "--kind", "side_chat"])?;
+        assert_eq!(sessions.as_array().unwrap().len(), 1);
+        assert_eq!(sessions[0]["kind"], "side_chat");
+        let search = |term: &str, kind: &str| -> Result<Value> {
+            Ok(invoke(&[
+                "--json",
+                "search",
+                term,
+                "--kind",
+                kind,
+                "--no-refresh",
+                "--no-background",
+            ])?["results"]
+                .clone())
+        };
+        assert_eq!(search("aurora", "side_chat")?.as_array().unwrap().len(), 1);
+        assert_eq!(
+            search("aurora", "interactive")?.as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(search("boundary", "side_chat")?, json!([]));
+        let rows=invoke(&["--json","sql","SELECT session_id,message_id,parent_native_session_id,parent_relation,authorship,is_searchable FROM history_messages WHERE session_kind='side_chat' ORDER BY message_ordinal"])?["rows"].clone();
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert_eq!(rows[0]["authorship"], "harness");
+        assert_eq!(rows[0]["is_searchable"], false);
+        assert_eq!(rows[1]["authorship"], "human");
+        assert_eq!(rows[1]["parent_native_session_id"], "main");
+        assert_eq!(rows[1]["parent_relation"], "forked_from");
+        Ok(rows)
+    };
+    let before = inspect()?;
+    std::fs::remove_dir_all(dir)?;
+    invoke(&["--json", "reprocess"])?;
+    assert_eq!(inspect()?, before);
     Ok(())
 }
 

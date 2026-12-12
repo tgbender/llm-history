@@ -5,8 +5,9 @@ use llm_history_types::Harness;
 use llm_history_types::query::Mode;
 use std::path::PathBuf;
 
-const SESSION_KINDS: [&str; 5] = [
+const SESSION_KINDS: [&str; 6] = [
     "interactive",
+    "side_chat",
     "subagent",
     "automation",
     "guardian",

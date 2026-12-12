@@ -74,11 +74,15 @@ pub(crate) fn update_session(state: &mut canonical::Session, p: &Value) {
         "automation" | "batch" | "headless" | "workflow"
     ) {
         "automation"
+    } else if p["attached_thread"] == true || state.native_kind == "tui_side_chat" {
+        "side_chat"
     } else {
         "interactive"
     }
     .into();
     state.evidence = match state.kind.as_str() {
+        "side_chat" if p["attached_thread"] == true => "native_attachment",
+        "side_chat" => "native_thread_source",
         "subagent" if state.native_kind == "subagent" => "native_thread_source",
         "subagent" => "adapter_source_metadata",
         "guardian" if guardian => "adapter_source_metadata",

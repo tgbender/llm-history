@@ -25,8 +25,8 @@ mod state;
 #[cfg(test)]
 mod decode_tests;
 
-/// Existing checkpoint/projection revision, retained across this ownership move.
-pub const PARSER_VERSION: u32 = 8;
+/// Revision 9 recognizes saved Codex side chats and their injected history boundary.
+pub const PARSER_VERSION: u32 = 9;
 
 pub use decode::content_text;
 pub use json::{FieldError, JsonRecord};

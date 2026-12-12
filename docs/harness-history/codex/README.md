@@ -12,6 +12,12 @@ notifications, terminal process logs and execution telemetry are supplementary.
 [Forks and long-running sessions](forks-and-compaction.md) traces copied versus
 referenced history, inherited subagent prefixes, identity and compaction costs.
 
+## Saved side chats
+
+Reviewed December 12, 2026 against [the Codex session header](https://github.com/openai/codex/blob/553c764e8b99fa519e9c6eb9b657875ef0f5e1c1/codex-rs/protocol/src/protocol.rs#L3520-L3525) and [the side conversation initializer](https://github.com/openai/codex/blob/553c764e8b99fa519e9c6eb9b657875ef0f5e1c1/codex-rs/context-fragments/src/side_conversation.rs#L59-L70). For example, a saved child can carry `{"id":"side","forked_from_id":"main","attached_thread":true,"thread_source":"user"}`.
+
+Decoder 9 identifies saved sides from the rollout's attachment flag or `tui_side_chat` source. It retains `forked_from` ancestry and uses `side_chat` for the session kind. The first user-role item can contain an injected history boundary before the first turn. That item stays in the archive as harness context. Text quoted during a real turn stays searchable. The decoder can replay this classification from retained records without access to the live SQLite index. A plain fork with no side metadata stays an ordinary fork. Reconstructing inherited history from `history_base` remains separate.
+
 ## Specification map and historical compatibility
 
 The target is saved historical and present data. Writer behavior at one revision

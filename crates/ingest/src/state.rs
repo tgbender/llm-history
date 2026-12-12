@@ -33,6 +33,9 @@ pub struct ParserState {
     pub effort: String,
     #[serde(default)]
     pub has_context: bool,
+    /// Side setup can span multiple imports before the first actual turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_side_boundary: bool,
     /// Claude title fallbacks, in Python's order, kept as `title_line`s: the state
     /// is rewritten on every append and a whole first message can run to tens of
     /// kilobytes.

@@ -15,6 +15,7 @@ pub(crate) fn decode(state: &mut ParserState, v: &Value, kind: &str, fact: &mut 
     match kind {
         "session_meta" if !state.canonical.has_metadata => {
             super::state::update_session(&mut state.canonical, p);
+            state.pending_side_boundary = state.canonical.kind == "side_chat";
             let native = string(p, "id");
             if !native.is_empty() {
                 state.session = native;
@@ -46,6 +47,7 @@ pub(crate) fn decode(state: &mut ParserState, v: &Value, kind: &str, fact: &mut 
             }
         }
         "turn_context" => {
+            state.pending_side_boundary = false;
             state.has_context = true;
             let turn = string(p, "turn_id");
             if !turn.is_empty() {
@@ -84,6 +86,9 @@ pub(crate) fn decode(state: &mut ParserState, v: &Value, kind: &str, fact: &mut 
                     }
                     fact.kind = "message".into();
                     fact.text = content_text(&p["content"]);
+                    if fact.role == "user" && std::mem::take(&mut state.pending_side_boundary) {
+                        fact.excluded = side_boundary(&p["content"]);
+                    }
                     if fact.role == "user"
                         && let Some(reply) = question_reply(&fact.text)
                     {
@@ -130,6 +135,7 @@ pub(crate) fn decode(state: &mut ParserState, v: &Value, kind: &str, fact: &mut 
             }
         }
         "event_msg" if p["type"] == "task_started" => {
+            state.pending_side_boundary = false;
             state.turn_id = p
                 .get("turn_id")
                 .or_else(|| p.get("id"))
@@ -262,6 +268,17 @@ fn question_reply(text: &str) -> Option<String> {
         })
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n\n"))
+}
+
+// Desktop and the TUI inject different instructions after this shared preamble.
+fn side_boundary(content: &Value) -> bool {
+    let Some([part]) = content.as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    part["type"] == "input_text"
+        && part["text"].as_str().is_some_and(|text| {
+            text.starts_with("Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread.")
+        })
 }
 
 pub(crate) fn excluded(fact: &Fact) -> bool {

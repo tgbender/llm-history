@@ -94,11 +94,11 @@ impl ParserState {
         {
             fact.kind = "compaction".into();
         }
-        // Claude marks most injected records with isMeta; the rest, and every Codex
-        // injection, are recognized by the tags the harness wraps them in.
+        // Codex's side-chat marker depends on transcript position. Other wrappers
+        // can be recognized from the message alone.
         fact.excluded = match harness {
             Harness::Claude => crate::claude_code::decode::excluded(v, &fact),
-            Harness::Codex => crate::codex::decode::excluded(&fact),
+            Harness::Codex => fact.excluded || crate::codex::decode::excluded(&fact),
             Harness::Cursor => fact.excluded,
         };
         fact.detail = self.provider.project(harness, v, &fact, self.token_ordinal);
