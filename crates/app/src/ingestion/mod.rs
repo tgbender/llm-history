@@ -59,15 +59,18 @@ fn publish_captures(
     Ok(())
 }
 
-pub(crate) fn update(history: &History, names: &[String], repair: bool) -> Result<UpdateReceipt> {
+pub(crate) fn update(
+    history: &History,
+    profiles: &[Profile],
+    repair: bool,
+) -> Result<UpdateReceipt> {
     let mut receipt = UpdateReceipt::default();
-    let profiles = history.open(true)?.profiles(names, true)?;
     for profile in profiles {
-        let mut checkpoints = history.open(true)?.source_checkpoints(&profile)?;
+        let mut checkpoints = history.open(true)?.source_checkpoints(profile)?;
         if !repair {
             let stale = checkpoints
                 .iter()
-                .filter(|s| s.decoder_revision != PARSER_VERSION)
+                .filter(|s| s.decoder_revision < PARSER_VERSION)
                 .map(|s| s.id)
                 .collect::<Vec<_>>();
             if !stale.is_empty() {
@@ -89,10 +92,10 @@ pub(crate) fn update(history: &History, names: &[String], repair: bool) -> Resul
                     )?
                     .errors,
                 );
-                checkpoints = history.open(true)?.source_checkpoints(&profile)?;
+                checkpoints = history.open(true)?.source_checkpoints(profile)?;
             }
         }
-        let sources = discover(&profile)?;
+        let sources = discover(profile)?;
         let keys = sources.iter().map(|source| source.key.clone()).collect();
         let index = prepare::CheckpointIndex::new(&checkpoints);
         let mut batch = Vec::new();
@@ -125,12 +128,12 @@ pub(crate) fn update(history: &History, names: &[String], repair: bool) -> Resul
             }
             if !locations.is_empty() {
                 let store = history.open(false)?;
-                match store.refresh_source_locations(&profile, &locations) {
+                match store.refresh_source_locations(profile, &locations) {
                     Ok(()) => receipt.unchanged += locations.len(),
                     Err(_) => {
                         for change in &locations {
                             match store
-                                .refresh_source_locations(&profile, std::slice::from_ref(change))
+                                .refresh_source_locations(profile, std::slice::from_ref(change))
                             {
                                 Ok(()) => receipt.unchanged += 1,
                                 Err(error) => receipt
@@ -170,14 +173,14 @@ pub(crate) fn update(history: &History, names: &[String], repair: bool) -> Resul
                             && (bytes + prepared.size() > CHUNK_BYTES
                                 || batch.len() >= CHUNK_SOURCES)
                         {
-                            publish_captures(history, &profile, &batch, &mut receipt)?;
+                            publish_captures(history, profile, &batch, &mut receipt)?;
                             batch.clear();
                             bytes = 0;
                         }
                         bytes += prepared.size();
                         batch.push((work, prepared));
                         if bytes >= CHUNK_BYTES {
-                            publish_captures(history, &profile, &batch, &mut receipt)?;
+                            publish_captures(history, profile, &batch, &mut receipt)?;
                             batch.clear();
                             bytes = 0;
                         }
@@ -189,11 +192,11 @@ pub(crate) fn update(history: &History, names: &[String], repair: bool) -> Resul
             }
         }
         if !batch.is_empty() {
-            publish_captures(history, &profile, &batch, &mut receipt)?;
+            publish_captures(history, profile, &batch, &mut receipt)?;
         }
-        receipt.missing += history.open(false)?.reconcile_inventory(&profile, &keys)?;
+        receipt.missing += history.open(false)?.reconcile_inventory(profile, &keys)?;
     }
-    receipt.catalogs = refresh_catalogs(history, names)?;
+    receipt.catalogs = refresh_catalogs(history, profiles)?;
     receipt
         .errors
         .extend(receipt.catalogs.errors.iter().cloned());
@@ -201,14 +204,13 @@ pub(crate) fn update(history: &History, names: &[String], repair: bool) -> Resul
     Ok(receipt)
 }
 
-pub(crate) fn refresh_catalogs(history: &History, names: &[String]) -> Result<CatalogReceipt> {
+pub(crate) fn refresh_catalogs(history: &History, profiles: &[Profile]) -> Result<CatalogReceipt> {
     let mut receipt = CatalogReceipt::default();
-    let profiles = history.open(true)?.profiles(names, true)?;
     for profile in profiles {
-        let revision = history.open(true)?.catalog_revision(&profile)?;
-        match prepare::catalog(&profile, revision) {
+        let revision = history.open(true)?.catalog_revision(profile)?;
+        match prepare::catalog(profile, revision) {
             Ok(input) => {
-                let result = history.open(false)?.publish_catalog(&profile, input)?;
+                let result = history.open(false)?.publish_catalog(profile, input)?;
                 receipt.snapshots += result.snapshots;
                 receipt.projects += result.projects;
                 receipt.assignments += result.assignments;
@@ -327,6 +329,11 @@ pub(crate) fn reprocess(
         .any(|id| !sources.iter().any(|s| s.checkpoint.id == *id))
     {
         bail!("source ID not found in selected profiles/harness");
+    }
+    for source in &sources {
+        source
+            .checkpoint
+            .require_compatible_parser(PARSER_VERSION)?;
     }
     let mut receipt = ReprocessReceipt {
         dry_run,

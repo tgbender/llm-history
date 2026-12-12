@@ -2,10 +2,12 @@
 use anyhow::Result;
 use llm_history_app::api::{ingestion::UpdateRequest, query::MessageQuery, sql::SqlRequest};
 use llm_history_app::{History, HistoryOptions, ProfileRegistration};
+use llm_history_ingest::{PARSER_VERSION, prepare::open_capture, source::discover};
 use llm_history_models::{
     Embedder, ModelProfile, Reranker, TokenCounter, gemma_profile, qwen_reranker_profile,
 };
 use llm_history_search::WorkBudget;
+use llm_history_store::Store;
 use llm_history_store::archives::{restore_archive, verify_archive};
 use llm_history_types::Harness;
 use llm_history_types::{
@@ -40,6 +42,80 @@ fn query(history: &History, sql: &str) -> Result<Value> {
         ..Default::default()
     })?["rows"]
         .clone())
+}
+
+#[test]
+fn newer_parser_data_survives_updates_refresh_and_explicit_replay() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let history = History::new(dir.path().join("history.duckdb"));
+    for name in ["current", "newer"] {
+        let root = dir.path().join(name);
+        fs::create_dir_all(root.join("sessions"))?;
+        fs::write(
+            root.join("sessions/a.jsonl"),
+            include_bytes!("../../../fixtures/codex.jsonl"),
+        )?;
+        let profile = history.register_profile(&ProfileRegistration {
+            name: name.into(),
+            harness: Harness::Codex,
+            root,
+            account: None,
+            backend: None,
+        })?;
+        if name == "newer" {
+            let file = discover(&profile)?.pop().unwrap();
+            let mut rows = Vec::new();
+            let mut work = open_capture(&file, None, false)?.read(Default::default(), |row| {
+                rows.push(row);
+                Ok(())
+            })?;
+            work.projection.decoder_revision = PARSER_VERSION + 1;
+            Store::open(history.database(), false)?
+                .publish_captures(&profile, [(&work, rows.into_iter().map(Ok))])?;
+        }
+    }
+    let all = Selection::default();
+    let before = query(
+        &history,
+        "SELECT message_id, text FROM history_messages ORDER BY 1",
+    )?;
+    assert_eq!(before.as_array().unwrap().len(), 2);
+    for error in [
+        history.update(&UpdateRequest::default()).unwrap_err(),
+        history
+            .update(&UpdateRequest {
+                repair: true,
+                ..Default::default()
+            })
+            .unwrap_err(),
+        history.refresh(&[], None, false).unwrap_err(),
+        history.refresh(&[], None, true).unwrap_err(),
+        history.reprocess(&all, &[], false).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("newer parser"), "{error}");
+    }
+    assert_eq!(
+        query(
+            &history,
+            "SELECT message_id, text FROM history_messages ORDER BY 1"
+        )?,
+        before
+    );
+    let status = history.status(&all)?;
+    assert_eq!(status["pending_parser_upgrades"], 0);
+    assert_eq!(status["newer_parser_sources"], 1);
+    let current = Selection {
+        profiles: vec!["current".into()],
+        source: None,
+    };
+    let result = history.update(&UpdateRequest {
+        selection: current.clone(),
+        repair: false,
+    })?;
+    assert_eq!(result.receipt.imported, 1);
+    assert_eq!(history.status(&current)?["newer_parser_sources"], 0);
+    assert_eq!(history.reprocess(&current, &[], false)?.sources, 1);
+    Ok(())
 }
 
 #[test]

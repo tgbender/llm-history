@@ -28,8 +28,15 @@ fn inspect(store: &Store, deep: bool) -> Result<ArchiveInfo> {
         raw,
     })
 }
+// Normal reads may upgrade a database. A rollback copy must stay readable by
+// the build that created it. `inspect` checks compatibility without migrating it.
+fn open_archive(path: &Path) -> Result<Store> {
+    let path = path.canonicalize()?;
+    let lock = DatabaseLock::acquire(&path, true, std::time::Duration::ZERO)?;
+    Store::open_locked(&path, true, Some(lock), false)
+}
 pub fn verify_archive(path: &Path) -> Result<ArchiveInfo> {
-    inspect(&Store::open(path, true)?, true)
+    inspect(&open_archive(path)?, true)
 }
 fn candidate(
     source: &Path,
@@ -148,7 +155,7 @@ pub fn restore_archive(
     destination: &Path,
     replace: bool,
 ) -> Result<RestoreReceipt> {
-    let source = Store::open(archive, true)?;
+    let source = open_archive(archive)?;
     let destination = database_path(destination)?;
     if source.path == destination {
         bail!("archive and destination must differ");

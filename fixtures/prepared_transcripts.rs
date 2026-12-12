@@ -12,12 +12,14 @@ use std::path::Path;
 
 pub fn capture(store: &Store, names: &[String], repair: bool) -> Result<UpdateReceipt> {
     let mut result = UpdateReceipt::default();
-    for profile in store.profiles(names, true)? {
+    let profiles = store.profiles(names, true)?;
+    store.require_compatible_parser(profiles.iter(), PARSER_VERSION)?;
+    for profile in profiles {
         if !repair {
             let ids = store
                 .source_checkpoints(&profile)?
                 .into_iter()
-                .filter(|s| s.decoder_revision != PARSER_VERSION)
+                .filter(|s| s.decoder_revision < PARSER_VERSION)
                 .map(|s| s.id)
                 .collect::<Vec<_>>();
             if !ids.is_empty() {

@@ -150,19 +150,17 @@ impl History {
         let store = self.open(false)?;
         self.defaults(&store)?;
         let mut profiles = request.selection.profiles.clone();
+        let mut selected = store.profiles(&profiles, true)?;
         if let Some(source) = &request.selection.source {
-            profiles = store
-                .profiles(&profiles, true)?
-                .into_iter()
-                .filter(|p| source == "all" || p.harness.key() == source)
-                .map(|p| p.name)
-                .collect();
-            if profiles.is_empty() {
+            selected.retain(|p| source == "all" || p.harness.key() == source);
+            if selected.is_empty() {
                 bail!("no profiles match source");
             }
+            profiles = selected.iter().map(|p| p.name.clone()).collect();
         }
+        store.require_compatible_parser(selected.iter(), llm_history_ingest::PARSER_VERSION)?;
         drop(store);
-        let receipt = ingestion::update(self, &profiles, request.repair)?;
+        let receipt = ingestion::update(self, &selected, request.repair)?;
         Ok(UpdateOutcome { receipt, profiles })
     }
     pub fn status(&self, selection: &Selection) -> Result<Value> {
@@ -201,7 +199,6 @@ impl History {
                     .as_deref()
                     .is_none_or(|s| s == "all" || s == p.harness.key())
             })
-            .map(|p| p.name)
             .collect::<Vec<_>>();
         if profiles.is_empty() {
             bail!("no profiles match source");

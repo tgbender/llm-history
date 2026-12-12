@@ -62,6 +62,35 @@ fn prepare_inputs(store: &Store, profile: &Profile, repair: bool) -> Result<Vec<
 }
 
 #[test]
+fn a_newer_projection_survives_repair_and_replay_by_an_older_parser() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (store, profile, mut initial) = inputs(dir.path(), 1, 2, 100)?;
+    let (mut capture, records) = initial.pop().unwrap();
+    capture.projection.decoder_revision += 1;
+    store.publish_captures(&profile, [(&capture, records.into_iter().map(Ok))])?;
+    let original = store.source_checkpoints(&profile)?;
+    let messages = store.messages_page(&Default::default(), None, 100)?;
+    let (repair, rows) = prepare_inputs(&store, &profile, true)?.pop().unwrap();
+    let error = store
+        .publish_captures(&profile, [(&repair, rows.into_iter().map(Ok))])
+        .unwrap_err();
+    assert!(error.to_string().contains("newer parser"), "{error}");
+
+    let replay = store.replay_sources(&profile, &[])?.pop().unwrap();
+    let error = store
+        .publish_projections(vec![(&replay, &repair.projection, std::iter::empty())])
+        .unwrap_err();
+    assert!(error.to_string().contains("newer parser"), "{error}");
+    assert_eq!(store.source_checkpoints(&profile)?, original);
+    let after = store.messages_page(&Default::default(), None, 100)?;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, messages[0].id);
+    assert_eq!(after[0].text, messages[0].text);
+    assert_eq!(store.verify()?["generations"], 1);
+    Ok(())
+}
+
+#[test]
 fn sql_work_tracks_flushes_rather_than_file_count() -> Result<()> {
     let count = |files: usize, limit: usize| -> Result<(i64, Vec<i64>)> {
         let dir = tempfile::tempdir()?;

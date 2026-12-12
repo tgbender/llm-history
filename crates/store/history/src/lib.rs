@@ -17,8 +17,8 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The table layout this build reads and writes. See `schema` for how it changes.
-pub const SCHEMA_VERSION: u32 = 2;
+/// Database compatibility version, including changes to the rules for writing data.
+pub const SCHEMA_VERSION: u32 = 3;
 mod archive_data;
 pub mod archives;
 mod batch;

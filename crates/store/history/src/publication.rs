@@ -27,6 +27,34 @@ pub(crate) fn checkpoint(r: &duckdb::Row<'_>) -> duckdb::Result<SourceCheckpoint
 }
 
 impl Store {
+    /// Check the whole selection before the first profile can publish a batch.
+    pub fn require_compatible_parser<'a>(
+        &self,
+        profiles: impl Iterator<Item = &'a Profile>,
+        available: u32,
+    ) -> Result<()> {
+        use duckdb::OptionalExt;
+        use duckdb::types::Value as SqlValue;
+
+        let ids = profiles.map(|p| SqlValue::Text(p.id.clone())).collect();
+        let newer = self
+            .database
+            .connection()
+            .query_row(
+                &format!(
+                    "{CHECKPOINT} WHERE profile_id IN (SELECT unnest(?::VARCHAR[]))
+                     AND parser_version > ? ORDER BY parser_version DESC, id LIMIT 1"
+                ),
+                params![SqlValue::List(ids), available],
+                checkpoint,
+            )
+            .optional()?;
+        if let Some(source) = newer {
+            source.require_compatible_parser(available)?;
+        }
+        Ok(())
+    }
+
     pub fn source_stamps(&self, profile: &Profile) -> Result<Vec<SourceStamp>> {
         let mut statement = self.database.connection().prepare(
             "SELECT source_key,uri,missing,observed_size,observed_mtime_ns,parser_version,prefix_hash \
@@ -268,6 +296,9 @@ fn capture_plans<I>(
     {
         let mut app = con.appender_to_catalog_and_db("capture_plan", "temp", "main")?;
         for (slot, (work, _)) in inputs.iter().enumerate() {
+            if let Some(prior) = &work.expected {
+                prior.require_compatible_parser(work.projection.decoder_revision)?;
+            }
             let expected = work.expected.as_ref().map(|s| s.id);
             anyhow::ensure!(
                 keys.insert(&work.key) && expected.is_none_or(|id| expected_ids.insert(id)),

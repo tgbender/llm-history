@@ -48,6 +48,20 @@ pub struct SourceCheckpoint {
     pub decoder_revision: u32,
 }
 
+impl SourceCheckpoint {
+    /// An older decoder cannot safely replace facts or resume a newer checkpoint.
+    pub fn require_compatible_parser(&self, available: u32) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.decoder_revision <= available,
+            "source {} was written by a newer parser (revision {}, this build supports {}). Upgrade llm-history before updating this database.",
+            self.id,
+            self.decoder_revision,
+            available
+        );
+        Ok(())
+    }
+}
+
 /// Cheap inventory comparison, without loading decoder continuation state.
 pub struct SourceStamp {
     pub key: String,

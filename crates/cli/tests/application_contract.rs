@@ -385,11 +385,23 @@ fn cli_observes_the_public_fixture_and_optionally_matches_a_preserved_executable
     if let Some(baseline) = std::env::var_os("LLM_HISTORY_BASELINE") {
         let previous = scenario(Path::new(&baseline))?;
         assert_eq!(current.len(), previous.len());
-        for (candidate, baseline) in current.iter().zip(&previous) {
-            assert_eq!(candidate, baseline, "CLI contract difference");
+        for (candidate, mut expected) in current.iter().zip(previous) {
+            // A schema 2 baseline predates the downgrade guard. Pin the exact
+            // status delta and still compare every other field and command.
+            if expected["command"] == json!(["--json", "status"]) {
+                let db = &mut expected["result"]["stdout"]["database"];
+                if db["schema_version"] == "2" {
+                    assert_eq!(db["schema"], "2");
+                    assert!(db.get("newer_parser_sources").is_none());
+                    db["schema"] = json!("3");
+                    db["schema_version"] = json!("3");
+                    db["newer_parser_sources"] = json!(0);
+                }
+            }
+            assert_eq!(candidate, &expected, "CLI contract difference");
         }
         eprintln!(
-            "{} CLI observations match the preserved executable",
+            "{} CLI observations checked, including versioned status fields",
             current.len()
         );
     }

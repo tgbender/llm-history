@@ -115,7 +115,7 @@ fn snapshot_refuses_existing_targets_and_preserves_their_bytes() -> Result<()> {
 }
 
 #[test]
-fn archives_require_the_current_schema() -> Result<()> {
+fn archive_checks_and_restores_leave_rollback_copies_at_their_original_version() -> Result<()> {
     let d = tempfile::tempdir()?;
     let archive = d.path().join("archive.duckdb");
     let root = d.path().join("codex");
@@ -124,13 +124,29 @@ fn archives_require_the_current_schema() -> Result<()> {
     store.add_profile("personal", Harness::Codex, &root, None, None)?;
     crate::tests::fixtures::capture(&store, &[], false)?;
     drop(store);
-    for (version, accepted) in [("1", true), ("13", false)] {
+    for (version, accepted) in [("1", true), ("2", true), ("13", false)] {
         duckdb::Connection::open(&archive)?.execute(
             "UPDATE meta SET value=? WHERE key='schema_version'",
             [version],
         )?;
-        let result = verify_archive(&archive);
-        assert_eq!(result.is_ok(), accepted, "{version}: {result:?}");
+        let bytes = std::fs::read(&archive)?;
+        let restored = d.path().join(format!("restored-{version}.duckdb"));
+        if accepted {
+            assert_eq!(verify_archive(&archive)?.schema, version);
+            assert_eq!(std::fs::read(&archive)?, bytes);
+            restore_archive(&archive, &restored, false)?;
+            let store = Store::open(&restored, true)?;
+            assert_eq!(store.require_schema()?, crate::SCHEMA_VERSION.to_string());
+            assert_eq!(
+                store.messages_page(&Filter::default(), None, 10)?[0].text,
+                "old"
+            );
+        } else {
+            assert!(verify_archive(&archive).is_err());
+            assert!(restore_archive(&archive, &restored, false).is_err());
+            assert!(!restored.exists());
+        }
+        assert_eq!(std::fs::read(&archive)?, bytes);
     }
     Ok(())
 }

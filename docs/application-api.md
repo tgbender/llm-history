@@ -46,8 +46,11 @@ transaction capabilities are restricted to the storage crate family.
 
 Construct `History` with an explicit database path and `HistoryOptions`. Construction
 does no I/O. The handle owns configuration, never a database connection. Reads
-neither initialize nor upgrade a store, refresh sources, launch workers nor
-download models. `initialize`, `update`, `refresh`, `reprocess`, indexing and
+require an existing store and can trigger a schema or view upgrade on first open.
+Source refresh, worker launches and downloads remain explicit. A parser upgrade
+replays older sources on update. Update, refresh and replay reject selected
+sources recorded by a newer parser before publishing any batch.
+`initialize`, `update`, `refresh`, `reprocess`, indexing and
 archive maintenance are explicit operations.
 
 Live transcript and catalog preparation run between database connections. A

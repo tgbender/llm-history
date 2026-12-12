@@ -83,18 +83,20 @@ impl Store {
         ) {
             out["projection_rebuild_errors"] = json!(errors);
         }
+        let (missing, older, newer): (i64, i64, i64) = self.database.connection().query_row(
+            &format!(
+                "SELECT count(*) FILTER (WHERE missing),
+                        count(*) FILTER (WHERE parser_version < ?),
+                        count(*) FILTER (WHERE parser_version > ?)
+                 FROM sources WHERE profile_id IN ({ids})"
+            ),
+            params![decoder_revision, decoder_revision],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        out["missing_sources"] = json!(missing);
+        out["pending_parser_upgrades"] = json!(older);
+        out["newer_parser_sources"] = json!(newer);
         for (name, query) in [
-            (
-                "missing_sources",
-                format!("SELECT count(*) FROM sources WHERE missing AND id IN ({sources})"),
-            ),
-            (
-                "pending_parser_upgrades",
-                format!(
-                    "SELECT count(*) FROM sources WHERE parser_version<>{} AND id IN ({sources})",
-                    decoder_revision
-                ),
-            ),
             (
                 "subagent_sessions",
                 format!("SELECT count(*) FROM sessions WHERE subagent AND id IN ({sessions})"),

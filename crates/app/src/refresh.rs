@@ -48,11 +48,13 @@ impl History {
                 self.defaults(&store)?;
             }
             // Another caller may have refreshed since our first inventory check.
-            refresh_profiles(&store, names, source, force)?
+            let selected = refresh_profiles(&store, names, source, force)?;
+            store.require_compatible_parser(selected.iter().map(|(p, _)| p), PARSER_VERSION)?;
+            selected
         };
         let mut receipts = Vec::new();
         for (p, had_failure) in selected {
-            let receipt = crate::ingestion::update(self, std::slice::from_ref(&p.name), false)?;
+            let receipt = crate::ingestion::update(self, std::slice::from_ref(&p), false)?;
             let failure = (!receipt.errors.is_empty()).then(|| chrono::Utc::now().timestamp());
             if failure.is_some() || had_failure {
                 self.open(false)?.set_refresh_failure(&p.id, failure)?;
@@ -92,6 +94,7 @@ fn has_changes(store: &Store, profile: &Profile) -> Result<bool> {
     }
     let mut stamps = HashMap::new();
     for stamp in store.source_stamps(profile)? {
+        // Both directions need the locked check. Only older checkpoints can be replayed.
         if stamp.decoder_revision != PARSER_VERSION {
             return Ok(true);
         }

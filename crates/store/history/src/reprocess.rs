@@ -129,13 +129,16 @@ impl Store {
                     r.get::<_, Option<i64>>(14)?,
                 ))
             })?;
-            for ((expected, _, _), row) in prepared.iter().zip(current) {
+            for ((expected, projection, _), row) in prepared.iter().zip(current) {
                 let (checkpoint, generation) = row?;
                 anyhow::ensure!(
                     checkpoint.as_ref() == Some(&expected.checkpoint)
                         && generation == Some(expected.generation_id),
                     "source checkpoint changed during preparation"
                 );
+                expected
+                    .checkpoint
+                    .require_compatible_parser(projection.decoder_revision)?;
             }
         }
         let ids = prepared

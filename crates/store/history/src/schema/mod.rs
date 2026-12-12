@@ -1,15 +1,18 @@
 //! Create the schema, upgrade an older database, and keep views and macros current.
 //!
-//! A database records two things in `meta`. `schema_version` is the table layout and
+//! A database records two things in `meta`. `schema_version` is the compatibility level and
 //! moves only through [`MIGRATIONS`]. `definitions` is a digest of every view and macro;
 //! those hold no data, so a build whose definitions differ replaces them.
 use super::*;
 
-/// Table-layout upgrades. Entry N-1 takes a database from version N to N+1. An entry is
+/// Database upgrades. Entry N-1 takes a database from version N to N+1. An entry is
 /// never edited once merged, so any database can follow the steps in order.
 const MIGRATIONS: [&str; (SCHEMA_VERSION - 1) as usize] = [
     // 1 to 2 changes no table. The history views began giving the short numbers as
     // session_id and message_id, which a build for version 1 would misread as keys.
+    "",
+    // Schema 2 writers treat any parser mismatch as an upgrade and overwrite newer
+    // projections. Their existing schema check is the only way to keep them out.
     "",
 ];
 
